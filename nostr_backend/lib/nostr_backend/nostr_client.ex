@@ -36,7 +36,8 @@ defmodule NostrBackend.NostrClient do
     # Add more relay URLs as needed
   ]
 
-  defp default_relay_urls do
+  @spec default_relay_urls() :: relay_urls()
+  def default_relay_urls do
     Application.get_env(:nostr_backend, :relay_urls, @relay_urls)
   end
 
@@ -58,8 +59,14 @@ defmodule NostrBackend.NostrClient do
   @spec fetch_article_by_address(integer(), binary(), binary(), relay_urls()) ::
           fetch_result_with_relay()
   def fetch_article_by_address(kind, author, identifier, relay_urls) do
-    address_info = %{kind: kind, author: author, identifier: identifier}
-    fetch_from_relays(relay_urls, address_info, :address)
+    case article_fetch_override(:fetch_article_by_address) do
+      fun when is_function(fun, 4) ->
+        fun.(kind, author, identifier, relay_urls)
+
+      _ ->
+        address_info = %{kind: kind, author: author, identifier: identifier}
+        fetch_from_relays(relay_urls, address_info, :address)
+    end
   end
 
   @spec fetch_article_by_address(integer(), binary()) :: fetch_result_with_relay()
@@ -75,8 +82,14 @@ defmodule NostrBackend.NostrClient do
 
   @spec fetch_article_by_id(event_id(), relay_urls()) :: fetch_result_with_relay()
   def fetch_article_by_id(id, relay_urls) do
-    event_info = %{id: id}
-    fetch_from_relays(relay_urls, event_info, :event)
+    case article_fetch_override(:fetch_article_by_id) do
+      fun when is_function(fun, 2) ->
+        fun.(id, relay_urls)
+
+      _ ->
+        event_info = %{id: id}
+        fetch_from_relays(relay_urls, event_info, :event)
+    end
   end
 
   @spec fetch_article(String.t()) :: fetch_result()
@@ -180,6 +193,10 @@ defmodule NostrBackend.NostrClient do
       {:ok, _relay, events} -> {:ok, events}
       {:error, reason} -> {:error, reason}
     end
+  end
+
+  defp article_fetch_override(key) do
+    Application.get_env(:nostr_backend, key)
   end
 
   @spec fetch_from_relays(relay_urls(), any(), atom()) :: fetch_result_with_relay()

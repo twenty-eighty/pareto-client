@@ -360,21 +360,15 @@ defmodule NostrBackend.FeedGenerator do
             name
         end
 
-      # Create NIP-19 identifier
+      # Create NIP-19 identifier. Leave the relay hint out: the event was
+      # gathered from every default relay, and the configured feed relay is
+      # not necessarily one that stores it.
       kind = article.kind
       identifier = article.identifier
 
-      # Get the relay used to fetch articles
-      relay = get_configured_relay()
-      Logger.debug("Using relay for naddr: #{relay}")
-
-      # Compute canonical entry ID (no-relay) or fallback to NIP-05 route
       entry_id_url =
         safe_naddr_url(kind, author, identifier) ||
           nip05_fallback_url(author_profile, author, identifier)
-
-      entry_link_url =
-        safe_naddr_url(kind, author, identifier, [relay]) || entry_id_url
 
       # Get the timestamp for updated
       updated_at = article.published_at || article.created_at || DateTime.utc_now()
@@ -407,7 +401,7 @@ defmodule NostrBackend.FeedGenerator do
         )
         |> Atomex.Entry.author(author_name)
         |> Atomex.Entry.content(content, type: "html")
-        |> Atomex.Entry.link(entry_link_url, rel: "alternate", type: "text/html")
+        |> Atomex.Entry.link(entry_id_url, rel: "alternate", type: "text/html")
 
       # Add image as enclosure if present, with MIME type derived from extension
       entry =
@@ -435,13 +429,6 @@ defmodule NostrBackend.FeedGenerator do
 
   defp safe_naddr_url(kind, author, identifier) do
     naddr = NostrBackend.NIP19.encode_naddr(kind, author, identifier)
-    "#{base_url()}/a/#{naddr}"
-  rescue
-    _ -> nil
-  end
-
-  defp safe_naddr_url(kind, author, identifier, relays) do
-    naddr = NostrBackend.NIP19.encode_naddr(kind, author, identifier, relays)
     "#{base_url()}/a/#{naddr}"
   rescue
     _ -> nil
@@ -502,11 +489,8 @@ defmodule NostrBackend.FeedGenerator do
             sitemap_path = "#{@sitemap_path}/#{filename}.xml"
             Logger.info("Generating sitemap with filename: #{filename}")
 
-            # Get the relay used to fetch articles
-            relay = get_configured_relay()
-            Logger.info("Using relay for sitemap: #{relay}")
-
-            # Create XML sitemap content (sorted by published_at descending) with language alternates
+            # Create XML sitemap content (sorted by published_at descending) with language alternates.
+            # No relay hint: see the note on Atom links.
             urls_xml =
               Enum.map(sorted_articles, fn article ->
                 kind = article.kind
@@ -517,7 +501,7 @@ defmodule NostrBackend.FeedGenerator do
                   "Creating sitemap entry for article: kind=#{kind}, author=#{author}, identifier=#{identifier}"
                 )
 
-                naddr = NostrBackend.NIP19.encode_naddr(kind, author, identifier, [relay])
+                naddr = NostrBackend.NIP19.encode_naddr(kind, author, identifier)
                 lastmod = Calendar.strftime(article.published_at, "%Y-%m-%d")
                 path = "/a/#{naddr}"
                 alternates_html = alternate_links(path)

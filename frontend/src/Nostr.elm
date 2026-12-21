@@ -1204,7 +1204,23 @@ getRelaysForRequest model maybeRequestId =
             getDefaultRelays model
 
         relayUrls ->
-            withoutBlockedRelays model relayUrls
+            -- Hint relays are extra places to look. The fetch already asks
+            -- the configured relays as well; the status list should match.
+            withoutBlockedRelays model (mergeRelayUrls relayUrls (configuredRelaysWss model))
+
+
+mergeRelayUrls : List RelayUrl -> List RelayUrl -> List RelayUrl
+mergeRelayUrls hints defaults =
+    List.foldl
+        (\url acc ->
+            if List.any (\existing -> Relay.toKey existing == Relay.toKey url) acc then
+                acc
+
+            else
+                acc ++ [ url ]
+        )
+        []
+        (hints ++ defaults)
 
 
 getDefaultRelays : Model -> List RelayUrl

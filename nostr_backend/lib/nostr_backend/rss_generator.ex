@@ -23,8 +23,7 @@ defmodule NostrBackend.RSSGenerator do
       ) do
     File.mkdir_p!(@rss_path)
     feed_size = Application.get_env(:nostr_backend, :feed_generator)[:feed_size]
-    relay_urls = Application.get_env(:nostr_backend, :feed_generator)[:relay_url] |> List.wrap()
-    items = prepare_items(articles, feed_size, relay_urls)
+    items = prepare_items(articles, feed_size)
     xml = build_rss(items, channel_title, channel_desc, feed_filename)
     feed_path = Path.join(@rss_path, feed_filename)
     atomic_write(feed_path, xml)
@@ -35,7 +34,7 @@ defmodule NostrBackend.RSSGenerator do
   end
 
   # Prepare the items for the RSS channel
-  defp prepare_items(articles, feed_size, relay_urls) do
+  defp prepare_items(articles, feed_size) do
     articles
     |> Enum.sort_by(& &1.published_at, {:desc, DateTime})
     |> Enum.take(feed_size)
@@ -56,8 +55,9 @@ defmodule NostrBackend.RSSGenerator do
             article.author
         end
 
-      # Link with relay for RSS <link>
-      link = encode_link(article, relay_urls)
+      # Same relay-less naddr as the guid. A configured feed relay is not
+      # where this event was found.
+      link = encode_link(article)
 
       # Compute guid: canonical naddr without relay or fallback
       guid =
@@ -153,19 +153,13 @@ defmodule NostrBackend.RSSGenerator do
   end
 
   # Encode a Nostr article link (naddr) for the RSS item link/guid
-  defp encode_link(article, relays) do
-    safe_naddr_url(article.kind, article.author, article.identifier, relays) ||
+  defp encode_link(article) do
+    safe_naddr_url(article.kind, article.author, article.identifier) ||
       fallback_article_url(article)
   end
 
-  defp safe_naddr_url(kind, author, identifier, relays \\ []) do
-    url =
-      case relays do
-        [] -> NIP19.encode_naddr(kind, author, identifier)
-        _ -> NIP19.encode_naddr(kind, author, identifier, relays)
-      end
-
-    base_url() <> "/a/" <> url
+  defp safe_naddr_url(kind, author, identifier) do
+    base_url() <> "/a/" <> NIP19.encode_naddr(kind, author, identifier)
   rescue
     _ -> nil
   end

@@ -39,9 +39,8 @@ defmodule NostrBackendWeb.ContentController do
 
             conn
             |> conn_with_default_meta()
+            |> put_status(:not_found)
             |> render(:not_found, layout: false)
-
-            #            |> render(NostrBackendWeb.ErrorHTML, :"404")
         end
 
       {:ok, {:article, article_hex_id}} ->
@@ -59,9 +58,8 @@ defmodule NostrBackendWeb.ContentController do
 
             conn
             |> conn_with_default_meta()
+            |> put_status(:not_found)
             |> render(:not_found, layout: false)
-
-            #            |> render(NostrBackendWeb.ErrorHTML, :"404")
         end
 
       {:ok, {:event, event_info}} ->
@@ -77,9 +75,8 @@ defmodule NostrBackendWeb.ContentController do
           {:error, _reason} ->
             conn
             |> conn_with_default_meta()
+            |> put_status(:not_found)
             |> render(:not_found, layout: false)
-
-            #            |> render(NostrBackendWeb.ErrorHTML, :"404")
         end
 
       {:ok, _non_article_id} ->
@@ -321,31 +318,11 @@ defmodule NostrBackendWeb.ContentController do
   defp conn_with_article_meta(conn, article, _relays) do
     raw_event = Map.get(article, :raw_event)
 
-    relays_list =
-      case Map.get(article, :relays) do
-        rel when is_list(rel) and rel != [] ->
-          rel
-
-        _ ->
-          [
-            Application.get_env(:nostr_backend, :feed_generator)[:relay_url] ||
-              "wss://nostr.pareto.space"
-          ]
-      end
-
-    relay_naddr =
-      NostrBackend.NIP19.encode_naddr(
-        article.kind,
-        article.author,
-        article.identifier,
-        relays_list
-      )
-
     plain_naddr =
       NostrBackend.NIP19.encode_naddr(article.kind, article.author, article.identifier)
 
-    og_url = Endpoint.url() <> "/a/#{relay_naddr}"
-    canonical_url = Endpoint.url() <> "/a/#{plain_naddr}"
+    # Share the relay-less naddr. A hint is not the relay that stored the event.
+    article_url = Endpoint.url() <> "/a/#{plain_naddr}"
 
     # Get author profile for schema.org metadata
     author_profile =
@@ -370,7 +347,7 @@ defmodule NostrBackendWeb.ContentController do
       },
       "mainEntityOfPage" => %{
         "@type" => "WebPage",
-        "@id" => canonical_url
+        "@id" => article_url
       }
     }
 
@@ -416,8 +393,8 @@ defmodule NostrBackendWeb.ContentController do
     |> assign(:lang, NostrBackend.Locale.preferred_language(conn))
     |> assign(:page_title, article.title || @meta_title)
     |> assign(:meta_title, article.title || @meta_title)
-    |> assign(:meta_url, og_url)
-    |> assign(:canonical_url, canonical_url)
+    |> assign(:meta_url, article_url)
+    |> assign(:canonical_url, article_url)
     |> assign(:meta_description, article.description || @meta_description)
     |> assign(:meta_image, article.image_url |> force_https() || @sharing_image)
     |> assign(:schema_metadata, Jason.encode!(schema_metadata))
