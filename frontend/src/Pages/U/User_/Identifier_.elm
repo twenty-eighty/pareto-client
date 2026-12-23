@@ -4,6 +4,7 @@ import Components.InteractionButton as InteractionButton exposing (eventIdOfInte
 import Components.Interactions as Interactions
 import Components.ArticleComments as ArticleComments
 import Components.ArticleHighlights as ArticleHighlights
+import Components.AudioPlayer
 import Components.SharingButtonDialog as SharingButtonDialog
 import Dict exposing (Dict)
 import Effect exposing (Effect)
@@ -43,6 +44,7 @@ toLayout shared model =
 msgConfig : ArticlePage.MsgConfig Msg
 msgConfig =
     { addLoadedContent = AddLoadedContent
+    , startAudio = StartAudio
     , articleInteractionsSent = ArticleInteractionsSent
     , commentsSent = CommentsSent
     , highlightsSent = HighlightsSent
@@ -146,6 +148,7 @@ init shared route () =
 type Msg
     = NoOp
     | AddLoadedContent String
+    | StartAudio Components.AudioPlayer.Track
     | ArticleInteractionsSent InteractionButton.InteractionObject (Interactions.Msg Msg)
     | CommentsSent (ArticleComments.Msg Msg)
     | HighlightsSent ArticleHighlights.Msg
@@ -168,6 +171,9 @@ update shared msg model =
 
         AddLoadedContent url ->
             ( { model | shared = ArticlePage.updateAddLoadedContent url model.shared }, Effect.none )
+
+        StartAudio track ->
+            ( model, Effect.sendSharedMsg (Shared.Msg.StartAudio track) )
 
         ArticleInteractionsSent interactionObject innerMsg ->
             let

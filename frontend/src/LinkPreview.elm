@@ -1,16 +1,21 @@
-module LinkPreview exposing (LoadedContent, addLoadedContent, generatePreviewHtml)
+module LinkPreview exposing (LoadedContent, addLoadedContent, generatePreviewHtml, initLoadedContent, withAudioPlayer)
 
+import Components.AudioPlayer as AudioPlayer
+import Components.Icon as Icon exposing (Icon(..))
 import Erl
+import FeatherIcons
 import Graphics
-import Html.Styled as Html exposing (Html, a, div, img, text)
+import Html.Styled as Html exposing (Html, a, button, div, img, span, text)
 import Html.Styled.Attributes as Attr exposing (alt, controls, css, href, src, style, type_, value)
 import Html.Styled.Events as Events
+import I18Next
 import List.Extra
 import Oembed
 import Regex exposing (Regex)
 import Set exposing (Set)
 import Tailwind.Theme as Theme
 import Tailwind.Utilities as Tw
+import Translations.AudioPlayer as AudioTranslations
 import Url
 import Url.Parser exposing ((</>), string)
 
@@ -18,6 +23,11 @@ import Url.Parser exposing ((</>), string)
 type alias LoadedContent msg =
     { loadedUrls : Set String
     , addLoadedContentFunction : AddLoadedContent msg
+    , startAudioFunction : Maybe (AudioPlayer.Track -> msg)
+    , audioMeta : AudioPlayer.Track
+    , currentAudioSrc : Maybe String
+    , audioPlaying : Bool
+    , translations : Maybe I18Next.Translations
     }
 
 
@@ -25,9 +35,51 @@ type alias AddLoadedContent msg =
     String -> msg
 
 
+emptyAudioMeta : AudioPlayer.Track
+emptyAudioMeta =
+    { src = ""
+    , mimeType = ""
+    , title = ""
+    , author = ""
+    , image = ""
+    , origin = ""
+    }
+
+
+initLoadedContent : (String -> msg) -> LoadedContent msg
+initLoadedContent addLoadedContentFunction =
+    { loadedUrls = Set.empty
+    , addLoadedContentFunction = addLoadedContentFunction
+    , startAudioFunction = Nothing
+    , audioMeta = emptyAudioMeta
+    , currentAudioSrc = Nothing
+    , audioPlaying = False
+    , translations = Nothing
+    }
+
+
 addLoadedContent : LoadedContent msg -> String -> LoadedContent msg
 addLoadedContent loadedContent url =
     { loadedContent | loadedUrls = Set.insert url loadedContent.loadedUrls }
+
+
+withAudioPlayer :
+    { startAudio : AudioPlayer.Track -> msg
+    , meta : AudioPlayer.Track
+    , currentSrc : Maybe String
+    , playing : Bool
+    , translations : I18Next.Translations
+    }
+    -> LoadedContent msg
+    -> LoadedContent msg
+withAudioPlayer props loadedContent =
+    { loadedContent
+        | startAudioFunction = Just props.startAudio
+        , audioMeta = props.meta
+        , currentAudioSrc = props.currentSrc
+        , audioPlaying = props.playing
+        , translations = Just props.translations
+    }
 
 openGraphImageUrl : String -> String
 openGraphImageUrl urlString =
@@ -902,6 +954,8 @@ generateAudioElement maybeLoadedContent url urlString mimeType =
             case maybeLoadedContent of
                 Just loadedContent ->
                     ( Set.member urlString loadedContent.loadedUrls
+                        || loadedContent.currentAudioSrc == Just urlString
+                        || loadedContent.currentAudioSrc == Just (Erl.toString url)
                     , Html.div
                     , [ Events.onClick (loadedContent.addLoadedContentFunction urlString)
                       , css
@@ -914,19 +968,109 @@ generateAudioElement maybeLoadedContent url urlString mimeType =
                     ( False, Html.a, [ href urlString ] )
     in
     if showEmbedded then
-        Html.audio
-            [ controls True
-            ]
-            [ Html.source
-                [ src <| Erl.toString url
-                , type_ mimeType
-                ]
-                []
-            , text "Your browser doesn't support the HTML audio tag"
-            ]
+        viewAudioTrigger maybeLoadedContent (Erl.toString url) mimeType
 
     else
         genericThumbnailPreview linkElement clickAttr "/images/audio-placeholder.jpeg"
+
+
+viewAudioTrigger : Maybe (LoadedContent msg) -> String -> String -> Html msg
+viewAudioTrigger maybeLoadedContent src_ mimeType =
+    case maybeLoadedContent of
+        Just loadedContent ->
+            case loadedContent.startAudioFunction of
+                Just startAudio ->
+                    viewAudioPlayButton loadedContent startAudio src_ mimeType
+
+                Nothing ->
+                    nativeAudioFallback src_ mimeType
+
+        Nothing ->
+            nativeAudioFallback src_ mimeType
+
+
+viewAudioPlayButton : LoadedContent msg -> (AudioPlayer.Track -> msg) -> String -> String -> Html msg
+viewAudioPlayButton loadedContent startAudio src_ mimeType =
+    let
+        playingThis =
+            loadedContent.audioPlaying && loadedContent.currentAudioSrc == Just src_
+
+        label =
+            case loadedContent.translations of
+                Just translations ->
+                    if playingThis then
+                        AudioTranslations.pause [ translations ]
+
+                    else
+                        AudioTranslations.play [ translations ]
+
+                Nothing ->
+                    if playingThis then
+                        "Pause"
+
+                    else
+                        "Play"
+
+        track =
+            trackForAudio src_ mimeType loadedContent.audioMeta
+    in
+    button
+        [ Attr.type_ "button"
+        , Attr.attribute "aria-pressed" (boolAttr playingThis)
+        , Events.onClick (startAudio track)
+        , css
+            [ Tw.inline_flex
+            , Tw.items_center
+            , Tw.gap_2
+            , Tw.px_4
+            , Tw.py_2
+            , Tw.my_2
+            , Tw.rounded_full
+            , Tw.border
+            , Tw.cursor_pointer
+            ]
+        , style "background" "transparent"
+        , style "color" "inherit"
+        , style "font" "inherit"
+        ]
+        [ Icon.viewWithSize 20
+            (FeatherIcon
+                (if playingThis then
+                    FeatherIcons.pause
+
+                 else
+                    FeatherIcons.play
+                )
+            )
+        , span [] [ text label ]
+        ]
+
+
+nativeAudioFallback : String -> String -> Html msg
+nativeAudioFallback src_ mimeType =
+    Html.audio
+        [ controls True ]
+        [ Html.source
+            [ src src_
+            , type_ mimeType
+            ]
+            []
+        , text "Your browser doesn't support the HTML audio tag"
+        ]
+
+
+trackForAudio : String -> String -> AudioPlayer.Track -> AudioPlayer.Track
+trackForAudio src_ mimeType meta =
+    { meta | src = src_, mimeType = mimeType }
+
+
+boolAttr : Bool -> String
+boolAttr value =
+    if value then
+        "true"
+
+    else
+        "false"
 
 
 generateObjectElement : Maybe (LoadedContent msg) -> Erl.Url -> String -> String -> Html msg

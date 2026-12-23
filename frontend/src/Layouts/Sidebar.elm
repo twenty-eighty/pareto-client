@@ -6,6 +6,7 @@ import Browser.Dom as Dom
 import BrowserEnv exposing (BrowserEnv, Environment)
 import Components.AlertTimerMessage as AlertTimerMessage
 import Components.AppUpdateBanner as AppUpdateBanner
+import Components.AudioPlayer as AudioPlayer
 import Components.AuthDialog as AuthDialog
 import Components.Button
 import Components.Icon as Icon exposing (Icon(..))
@@ -397,6 +398,7 @@ type Msg
     | ScrollToPosition Int
     | UrlChanged { from : Route (), to : Route () }
     | ReloadForNewVersion
+    | AudioPlayerMsg AudioPlayer.Msg
     | NoOp
 
 
@@ -491,6 +493,9 @@ update _ msg model =
         ReloadForNewVersion ->
             ( model, Effect.sendSharedMsg Shared.Msg.ReloadForNewVersion )
 
+        AudioPlayerMsg audioMsg ->
+            ( model, Effect.sendSharedMsg (Shared.Msg.AudioPlayerMsg audioMsg) )
+
         NoOp ->
             ( model, Effect.none )
 
@@ -533,6 +538,15 @@ view props shared path { toContentMsg, content, model } =
                 :: styles.colorStyleBackground
             )
             [ viewSidebar props shared model path toContentMsg content.body
+            , AudioPlayer.viewElement shared.audioPlayer AudioPlayerMsg
+                |> Html.map toContentMsg
+            , AudioPlayer.viewBar
+                { theme = shared.theme
+                , translations = shared.browserEnv.translations
+                , model = shared.audioPlayer
+                , toMsg = AudioPlayerMsg
+                }
+                |> Html.map toContentMsg
             , viewLinktoInternalPage shared.nostr
             , AuthDialog.view shared.theme shared.browserEnv shared.loginStatus shared.nostr shared.authDialog
                 |> Html.map (AuthDialogMsg >> toContentMsg)
@@ -540,6 +554,7 @@ view props shared path { toContentMsg, content, model } =
                 { theme = shared.theme
                 , translations = shared.browserEnv.translations
                 , visible = shared.newVersionAvailable
+                , audioBarVisible = AudioPlayer.isActive shared.audioPlayer
                 , onReload = ReloadForNewVersion
                 }
                 |> Html.map toContentMsg
@@ -669,6 +684,7 @@ viewSidebar props shared model currentPath toContentMsg content =
                             , Bp.sm
                                 [ Tw.flex_col
                                 , Tw.w_20
+                                , Tw.flex_shrink_0
                                 , Tw.relative
                                 , Tw.items_center
                                 , Tw.h_screen
@@ -756,7 +772,7 @@ viewSidebar props shared model currentPath toContentMsg content =
                                 Tw.contents
                             ]
                         ]
-                        [ viewMainContent content toContentMsg (props.fixedTopPart |> Maybe.map (\( _, height ) -> height)) ]
+                        [ viewMainContent content toContentMsg (props.fixedTopPart |> Maybe.map (\( _, height ) -> height)) (AudioPlayer.isActive shared.audioPlayer) isArticlePage ]
                     , props.fixedRightPart
                         |> Maybe.map
                             (\html ->
@@ -788,11 +804,25 @@ scrollHandler toContentMsg =
         |> Decode.map toContentMsg
 
 
-viewMainContent : List (Html contentMsg) -> (Msg -> contentMsg) -> Maybe String -> Html contentMsg
-viewMainContent content toContentMsg maybeFixedTopPartHeight =
+viewMainContent : List (Html contentMsg) -> (Msg -> contentMsg) -> Maybe String -> Bool -> Bool -> Html contentMsg
+viewMainContent content toContentMsg maybeFixedTopPartHeight audioBarVisible isArticlePage =
     let
         topPartHeight =
             maybeFixedTopPartHeight |> Maybe.withDefault "0px"
+
+        phoneTopPartHeight =
+            if isArticlePage then
+                "120px"
+
+            else
+                topPartHeight
+
+        audioBarHeight =
+            if audioBarVisible then
+                AudioPlayer.barHeight
+
+            else
+                "0px"
     in
     div
         [ css
@@ -807,9 +837,9 @@ viewMainContent content toContentMsg maybeFixedTopPartHeight =
                 [ Tw.flex_1
                 , Tw.overflow_y_auto
                 , Tw.relative
-                , Css.property "height" ("calc(100vh - 5rem - 56px - " ++ topPartHeight ++ ")") -- 5rem = 80px for header
+                , Css.property "height" ("calc(100vh - 5rem - 56px - " ++ audioBarHeight ++ " - " ++ phoneTopPartHeight ++ ")") -- 5rem = 80px for header
                 , Bp.sm
-                    [ Css.property "height" ("calc(100vh - 5rem - " ++ topPartHeight ++ ")") -- 5rem = 80px for header
+                    [ Css.property "height" ("calc(100vh - 5rem - " ++ audioBarHeight ++ " - " ++ topPartHeight ++ ")") -- 5rem = 80px for header
                     ]
                 , print
                     [ Tw.overflow_y_visible

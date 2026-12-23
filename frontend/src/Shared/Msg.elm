@@ -5,6 +5,7 @@ module Shared.Msg exposing (Msg(..))
 import BrowserEnv exposing (TestMode)
 import Browser.Dom
 import Components.AlertTimerMessage as AlertTimerMessage
+import Components.AudioPlayer as AudioPlayer
 import Components.AuthDialog as AuthDialog
 import Nostr
 import Nostr.ConfigCheck as ConfigCheck
@@ -49,3 +50,5 @@ type Msg
     | MarkNotificationsSeen PubKey
     | AddCashuBalance Int
     | ReloadForNewVersion
+    | StartAudio AudioPlayer.Track
+    | AudioPlayerMsg AudioPlayer.Msg

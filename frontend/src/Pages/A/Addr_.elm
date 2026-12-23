@@ -2,6 +2,7 @@ module Pages.A.Addr_ exposing (..)
 
 import Components.ArticleComments as ArticleComments
 import Components.ArticleHighlights as ArticleHighlights
+import Components.AudioPlayer
 import Components.InteractionButton as InteractionButton
 import Components.Interactions as Interactions
 import Components.SharingButtonDialog as SharingButtonDialog
@@ -57,6 +58,7 @@ toLayout shared model =
 msgConfig : ArticlePage.MsgConfig Msg
 msgConfig =
     { addLoadedContent = AddLoadedContent
+    , startAudio = StartAudio
     , articleInteractionsSent = ArticleInteractionsSent
     , commentsSent = CommentsSent
     , highlightsSent = HighlightsSent
@@ -209,6 +211,7 @@ init shared route () =
 
 type Msg
     = AddLoadedContent String
+    | StartAudio Components.AudioPlayer.Track
     | CommentsSent (ArticleComments.Msg Msg)
     | HighlightsSent ArticleHighlights.Msg
     | ArticleInteractionsSent InteractionButton.InteractionObject (Interactions.Msg Msg)
@@ -232,6 +235,9 @@ update shared msg model =
                     ( Nip19Model { data | shared = ArticlePage.updateAddLoadedContent url data.shared }
                     , Effect.none
                     )
+
+                StartAudio track ->
+                    ( model, Effect.sendSharedMsg (Shared.Msg.StartAudio track) )
 
                 CommentsSent innerMsg ->
                     let
