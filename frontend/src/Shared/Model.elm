@@ -2,6 +2,7 @@ module Shared.Model exposing (ClientRole(..), Model)
 
 import BrowserEnv exposing (BrowserEnv)
 import Components.AlertTimerMessage as AlertTimerMessage
+import Components.AudioPlayer as AudioPlayer
 import Components.AuthDialog as AuthDialog
 import Dict exposing (Dict)
 import Nostr
@@ -28,6 +29,7 @@ type alias Model =
     , authDialog : AuthDialog.Model
     , notificationsLastSeen : Dict PubKey Int
     , newVersionAvailable : Bool
+    , audioPlayer : AudioPlayer.Model
     }
 
 

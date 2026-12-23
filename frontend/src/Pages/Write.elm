@@ -2,6 +2,7 @@ module Pages.Write exposing (Model, Msg, page)
 
 import Auth
 import BrowserEnv exposing (BrowserEnv)
+import Components.AudioPlayer as AudioPlayer
 import Components.Button as Button
 import Components.Dropdown as Dropdown
 import Components.HashtagEditor as HashtagEditor
@@ -259,7 +260,7 @@ init user shared route () =
                     , sendNewsletterDialog = sendNewsletterDialog
                     , articleState = ArticleDraftSaved
                     , editorMode = Editor
-                    , loadedContent = { loadedUrls = Set.empty, addLoadedContentFunction = AddLoadedContent }
+                    , loadedContent = LinkPreview.initLoadedContent AddLoadedContent
                     , modalDialog = NoModalDialog
                     , languageSelection = Dropdown.init { selected = article.language }
                     , hashtagEditor = HashtagEditor.init { hashtags = article.hashtags }
@@ -288,7 +289,7 @@ init user shared route () =
                     , sendNewsletterDialog = sendNewsletterDialog
                     , articleState = ArticleEmpty
                     , editorMode = Editor
-                    , loadedContent = { loadedUrls = Set.empty, addLoadedContentFunction = AddLoadedContent }
+                    , loadedContent = LinkPreview.initLoadedContent AddLoadedContent
                     , modalDialog = NoModalDialog
                     , languageSelection = Dropdown.init { selected = Just shared.browserEnv.language }
                     , hashtagEditor = HashtagEditor.init { hashtags = [] }
@@ -328,6 +329,7 @@ type Msg
     | EditorLoaded
     | ToggleEditorMode
     | AddLoadedContent String
+    | StartAudio AudioPlayer.Track
     | UpdateTitle String
     | UpdateSubtitle String
     | HashtagEditorMsg HashtagEditor.Msg
@@ -405,6 +407,9 @@ update shared user msg model =
 
         AddLoadedContent url ->
             ( { model | loadedContent = LinkPreview.addLoadedContent model.loadedContent url }, Effect.none )
+
+        StartAudio track ->
+            ( model, Effect.sendSharedMsg (Shared.Msg.StartAudio track) )
 
         UpdateTitle title ->
             if title == "" then
@@ -1409,7 +1414,7 @@ viewEditor shared model =
                 styles =
                     stylesForTheme shared.theme
             in
-            Ui.Article.viewContentMarkdown shared.browserEnv.environment styles (Just model.loadedContent) (Nostr.getProfile shared.nostr) (Maybe.withDefault "" model.content)
+            Ui.Article.viewContentMarkdown shared.browserEnv.environment styles (Just (previewLoadedContent shared model)) (Nostr.getProfile shared.nostr) (Maybe.withDefault "" model.content)
 
 
 milkdownEditor : Milkdown.Model -> BrowserEnv -> Milkdown.Content -> Html Msg
@@ -1427,6 +1432,32 @@ milkdownEditor milkdownModel browserEnv content =
             |> Milkdown.onFileRequest (Just <| SelectImage MarkdownImageSelection)
         )
         milkdownModel
+
+
+previewLoadedContent : Shared.Model -> Model -> LoadedContent Msg
+previewLoadedContent shared model =
+    let
+        authorName =
+            loggedInPubKey shared.loginStatus
+                |> Maybe.andThen (Nostr.getProfile shared.nostr)
+                |> Maybe.map (\profile -> profileDisplayName profile.pubKey profile)
+                |> Maybe.withDefault ""
+    in
+    LinkPreview.withAudioPlayer
+        { startAudio = StartAudio
+        , meta =
+            { src = ""
+            , mimeType = ""
+            , title = Maybe.withDefault "" model.title
+            , author = authorName
+            , image = Maybe.withDefault "" model.image
+            , origin = ""
+            }
+        , currentSrc = AudioPlayer.currentSrc shared.audioPlayer
+        , playing = AudioPlayer.isPlaying shared.audioPlayer
+        , translations = shared.browserEnv.translations
+        }
+        model.loadedContent
 
 
 milkDownDarkMode : Bool -> Milkdown.DarkMode

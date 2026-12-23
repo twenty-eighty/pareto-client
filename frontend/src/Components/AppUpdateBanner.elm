@@ -15,6 +15,7 @@ view :
     { theme : Theme
     , translations : I18Next.Translations
     , visible : Bool
+    , audioBarVisible : Bool
     , onReload : msg
     }
     -> Html msg
@@ -35,7 +36,11 @@ view props =
                    , attribute "aria-live" "polite"
                    , css
                         [ Tw.fixed
-                        , Tw.bottom_16
+                        , if props.audioBarVisible then
+                            Tw.bottom_36
+
+                          else
+                            Tw.bottom_16
                         , Tw.left_4
                         , Tw.right_4
                         , Tw.z_50
@@ -50,7 +55,11 @@ view props =
                         , Tw.px_4
                         , Tw.py_3
                         , Bp.sm
-                            [ Tw.bottom_4
+                            [ if props.audioBarVisible then
+                                Tw.bottom_24
+
+                              else
+                                Tw.bottom_4
                             , Tw.left_auto
                             , Tw.max_w_md
                             ]

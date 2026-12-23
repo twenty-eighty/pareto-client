@@ -7,6 +7,7 @@ module Components.ArticlePage exposing
     , subscriptions
     , mapAuthorBarMsg
     , updateAddLoadedContent
+    , loadedContentForArticle
     , updateArticleInteractions
     , updateComments
     , updateHighlights
@@ -29,6 +30,7 @@ Pages keep route-specific resolution and supply `MsgConfig` wrappers.
 import Components.ArticleComments as ArticleComments
 import Components.ArticleHighlights as ArticleHighlights
 import Components.ArticleInfo as ArticleInfo
+import Components.AudioPlayer as AudioPlayer
 import Components.AuthorInteractionsBar as AuthorInteractionsBar
 import Components.InteractionButton as InteractionButton
 import Components.Interactions as Interactions
@@ -46,6 +48,7 @@ import Nostr.Query exposing (ContentQueryStatus(..))
 import Nostr.Relay as Relay exposing (RelayUrl)
 import Nostr.Request exposing (RequestData(..))
 import Nostr.Send exposing (SendRequest(..))
+import Nostr.Profile exposing (Author(..), profileDisplayName)
 import Nostr.Types exposing (PubKey, loggedInPubKey)
 import Ports
 import Set exposing (Set)
@@ -69,6 +72,7 @@ type alias Model msg =
 
 type alias MsgConfig msg =
     { addLoadedContent : String -> msg
+    , startAudio : AudioPlayer.Track -> msg
     , articleInteractionsSent : InteractionButton.InteractionObject -> Interactions.Msg msg -> msg
     , commentsSent : ArticleComments.Msg msg -> msg
     , highlightsSent : ArticleHighlights.Msg -> msg
@@ -83,10 +87,7 @@ type alias MsgConfig msg =
 
 initModel : (String -> msg) -> Model msg
 initModel addLoadedContent =
-    { loadedContent =
-        { loadedUrls = Set.empty
-        , addLoadedContentFunction = addLoadedContent
-        }
+    { loadedContent = LinkPreview.initLoadedContent addLoadedContent
     , articleComments = ArticleComments.init
     , articleHighlights = ArticleHighlights.init
     , articleInteractions = Interactions.init
@@ -195,7 +196,7 @@ viewBody shared model queryStatus msgConfig =
                 , sharing = Just ( model.sharingButtonDialog, msgConfig.sharingButtonDialogMsg )
                 , theme = shared.theme
                 }
-                (Just model.loadedContent)
+                (Just (loadedContentForArticle shared model.loadedContent msgConfig article))
                 model.articleInteractions
                 article
 
@@ -258,6 +259,34 @@ mapAuthorBarMsg msgConfig authorBarMsg =
 updateAddLoadedContent : String -> Model msg -> Model msg
 updateAddLoadedContent url model =
     { model | loadedContent = LinkPreview.addLoadedContent model.loadedContent url }
+
+
+loadedContentForArticle : Shared.Model -> LoadedContent msg -> MsgConfig msg -> Article -> LoadedContent msg
+loadedContentForArticle shared loadedContent msgConfig article =
+    let
+        authorName =
+            case Nostr.getAuthor shared.nostr article.author of
+                AuthorProfile profile _ ->
+                    profileDisplayName profile.pubKey profile
+
+                AuthorPubkey _ ->
+                    ""
+    in
+    LinkPreview.withAudioPlayer
+        { startAudio = msgConfig.startAudio
+        , meta =
+            { src = ""
+            , mimeType = ""
+            , title = Maybe.withDefault "" article.title
+            , author = authorName
+            , image = Maybe.withDefault "" article.image
+            , origin = ""
+            }
+        , currentSrc = AudioPlayer.currentSrc shared.audioPlayer
+        , playing = AudioPlayer.isPlaying shared.audioPlayer
+        , translations = shared.browserEnv.translations
+        }
+        loadedContent
 
 
 updateArticleInteractions :

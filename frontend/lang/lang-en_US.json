@@ -1214,5 +1214,19 @@
         "deleted button": "Deleted",
         "empty text": "No highlights yet. Select text in the article and tap Highlight selection.",
         "selection empty alert": "Select text in the article first, then tap Highlight selection."
+    },
+    "audio player": {
+        "player": "Audio player",
+        "play": "Play",
+        "pause": "Pause",
+        "back": "Back 15 seconds",
+        "forward": "Forward 15 seconds",
+        "speed": "Playback speed",
+        "volume": "Volume",
+        "position": "Position",
+        "close": "Close player",
+        "origin": "Go to the article",
+        "error": "This audio cannot be played.",
+        "untitled": "Audio"
     }
 }

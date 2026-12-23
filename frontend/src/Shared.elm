@@ -16,6 +16,7 @@ module Shared exposing
 import Browser.Dom
 import BrowserEnv
 import Components.AlertTimerMessage as AlertTimerMessage
+import Components.AudioPlayer as AudioPlayer
 import Components.AuthDialog as AuthDialog
 import Dict exposing (Dict)
 import Effect exposing (Effect)
@@ -195,6 +196,7 @@ init flagsResult route =
               , authDialog = AuthDialog.init
               , notificationsLastSeen = flags.notificationsLastSeen
               , newVersionAvailable = False
+              , audioPlayer = AudioPlayer.init
               }
             , Effect.batch
                 [ Effect.sendCmd <| Cmd.map Shared.Msg.BrowserEnvMsg browserEnvCmd
@@ -231,6 +233,7 @@ init flagsResult route =
               , authDialog = AuthDialog.init
               , notificationsLastSeen = Dict.empty
               , newVersionAvailable = False
+              , audioPlayer = AudioPlayer.init
               }
             , Effect.none
             )
@@ -471,6 +474,16 @@ update route msg model =
 
         ReloadForNewVersion ->
             ( model, Effect.sendCmd Ports.reloadWindow )
+
+        StartAudio track ->
+            ( { model | audioPlayer = AudioPlayer.start { track | origin = Route.toString route } model.audioPlayer }
+            , Effect.none
+            )
+
+        AudioPlayerMsg audioMsg ->
+            ( { model | audioPlayer = AudioPlayer.update audioMsg model.audioPlayer }
+            , Effect.none
+            )
 
 updateWithPortMessage : Route () -> Model -> IncomingMessage -> ( Model, Effect Msg )
 updateWithPortMessage route model portMessage =

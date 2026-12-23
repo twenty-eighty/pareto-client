@@ -2,6 +2,7 @@ module Pages.E.Event_ exposing (..)
 
 import Components.ArticleComments as ArticleComments
 import Components.ArticleHighlights as ArticleHighlights
+import Components.AudioPlayer
 import Components.Interactions
 import Dict
 import Effect exposing (Effect)
@@ -14,6 +15,7 @@ import Nostr
 import Nostr.Article exposing (Article)
 import Nostr.Event exposing (AddressComponents, Kind(..), TagReference(..), eventFilterForNip19, informationForKind, kindFromNumber)
 import Nostr.Nip19 as Nip19
+import Nostr.Profile exposing (Author(..), profileDisplayName)
 import Nostr.Query exposing (ContentQueryStatus(..))
 import Nostr.Relay as Relay exposing (RelayUrl)
 import Nostr.Request exposing (RequestData(..), RequestId)
@@ -21,7 +23,6 @@ import Nostr.Types exposing (IncomingMessage)
 import Page exposing (Page)
 import Ports
 import Route exposing (Route)
-import Set
 import Shared
 import Shared.Model
 import Shared.Msg
@@ -172,7 +173,7 @@ init shared route () =
                     ( Effect.none, Nothing )
     in
     ( { contentToView = contentToView
-      , loadedContent = { loadedUrls = Set.empty, addLoadedContentFunction = AddLoadedContent }
+      , loadedContent = LinkPreview.initLoadedContent AddLoadedContent
       , requestId = requestId
       , articleHighlights = ArticleHighlights.init
       }
@@ -198,6 +199,7 @@ decodedTagParam tag =
 
 type Msg
     = AddLoadedContent String
+    | StartAudio Components.AudioPlayer.Track
     | ReceivedMessage IncomingMessage
     | NostrMsg Nostr.Msg
     | HighlightsSent ArticleHighlights.Msg
@@ -209,6 +211,9 @@ update shared msg model =
     case msg of
         AddLoadedContent url ->
             ( { model | loadedContent = LinkPreview.addLoadedContent model.loadedContent url }, Effect.none )
+
+        StartAudio track ->
+            ( model, Effect.sendSharedMsg (Shared.Msg.StartAudio track) )
 
         ReceivedMessage _ ->
             ( model, Effect.none )
@@ -376,7 +381,24 @@ viewContent shared model =
                         , sharing = Nothing
                         , theme = shared.theme
                         }
-                        (Just model.loadedContent)
+                        (Just
+                            (LinkPreview.withAudioPlayer
+                                { startAudio = StartAudio
+                                , meta =
+                                    { src = ""
+                                    , mimeType = ""
+                                    , title = Maybe.withDefault "" article.title
+                                    , author = articleAuthorName shared article
+                                    , image = Maybe.withDefault "" article.image
+                                    , origin = ""
+                                    }
+                                , currentSrc = Components.AudioPlayer.currentSrc shared.audioPlayer
+                                , playing = Components.AudioPlayer.isPlaying shared.audioPlayer
+                                , translations = shared.browserEnv.translations
+                                }
+                                model.loadedContent
+                            )
+                        )
                         Components.Interactions.init
                         article
 
@@ -404,3 +426,13 @@ viewContent shared model =
                 []
                 [ text <| "Error decoding NIP-19 parameter " ++ error
                 ]
+
+
+articleAuthorName : Shared.Model -> Article -> String
+articleAuthorName shared article =
+    case Nostr.getAuthor shared.nostr article.author of
+        AuthorProfile profile _ ->
+            profileDisplayName profile.pubKey profile
+
+        AuthorPubkey _ ->
+            ""
