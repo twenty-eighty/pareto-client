@@ -131,98 +131,119 @@ defmodule NostrBackend.ArticleCache do
 
   @spec load_article(article_query()) :: cache_result()
   defp load_article(%{kind: kind, identifier: identifier, author: author, relays: relays}) do
-    case NostrClient.fetch_article_by_address(kind, author, identifier, relays) do
-      {:ok, relay, [event | _]} ->
-        article =
-          event
-          |> Content.parse_article_event()
-          |> Map.put(:relays, [relay])
-          |> maybe_put_raw_event(event)
-
-        {:ok, article}
-
-      {:ok, _relay, []} ->
-        {:error, "No events found for article"}
-
-      {:error, reason} ->
-        {:error, reason}
-    end
+    fetch_with_fallback(relays, fn target_relays ->
+      NostrClient.fetch_article_by_address(kind, author, identifier, target_relays)
+    end)
   end
 
   @spec load_article(article_query()) :: cache_result()
   defp load_article(%{kind: kind, identifier: identifier, author: author}) do
-    case NostrClient.fetch_article_by_address(kind, author, identifier) do
-      {:ok, relay, [event | _]} ->
-        article =
-          event
-          |> Content.parse_article_event()
-          |> Map.put(:relays, [relay])
-          |> maybe_put_raw_event(event)
-
-        {:ok, article}
-
-      {:ok, _relay, []} ->
-        {:error, "No events found for article"}
-
-      {:error, reason} ->
-        {:error, reason}
-    end
+    kind
+    |> NostrClient.fetch_article_by_address(author, identifier)
+    |> article_from_fetch()
   end
 
   @spec load_article(article_query()) :: cache_result()
   defp load_article(%{kind: kind, identifier: identifier}) do
-    case NostrClient.fetch_article_by_address(kind, identifier) do
-      {:ok, relay, [event | _]} ->
-        article =
-          event
-          |> Content.parse_article_event()
-          |> Map.put(:relays, [relay])
-          |> maybe_put_raw_event(event)
-
-        {:ok, article}
-
-      {:ok, _relay, []} ->
-        {:error, "No events found for article"}
-
-      {:error, reason} ->
-        {:error, reason}
-    end
+    kind
+    |> NostrClient.fetch_article_by_address(identifier)
+    |> article_from_fetch()
   end
 
   @spec load_article(article_query()) :: cache_result()
   defp load_article(%{id: id, relays: relays}) do
-    case NostrClient.fetch_article_by_id(id, relays) do
-      {:ok, relay, [event | _]} ->
-        article =
-          event
-          |> Content.parse_article_event()
-          |> Map.put(:relays, [relay])
-          |> maybe_put_raw_event(event)
-
-        {:ok, article}
-
-      {:ok, _relay, []} ->
-        {:error, "No events found for article"}
-
-      {:error, reason} ->
-        {:error, reason}
-    end
+    fetch_with_fallback(relays, fn target_relays ->
+      NostrClient.fetch_article_by_id(id, target_relays)
+    end)
   end
 
   @spec load_article(article_query()) :: cache_result()
   defp load_article(article_id) do
     case NostrClient.fetch_article(article_id) do
       {:ok, events} ->
-        with {:ok, event} <- extract_first_event(events) do
-          {:ok, build_article_from_event(event)}
-        else
-          :error -> {:error, "No events found for article"}
+        case newest_event(events) do
+          nil -> {:error, "No events found for article"}
+          event -> {:ok, build_article_from_event(event)}
         end
 
       {:error, reason} ->
         {:error, reason}
     end
   end
+
+  # NIP-19 relay lists are hints. A miss or error there is not proof the
+  # article is absent, so try the default relays that were not already queried.
+  defp fetch_with_fallback(relays, fetch_fun) do
+    case fetch_fun.(relays) do
+      {:ok, _relay, [_ | _]} = found ->
+        article_from_fetch(found)
+
+      missed ->
+        case untried_default_relays(relays) do
+          [] ->
+            article_from_fetch(missed)
+
+          remaining ->
+            Logger.info(
+              "Article missing on hinted relays #{inspect(relays)}, trying #{inspect(remaining)}"
+            )
+
+            remaining
+            |> fetch_fun.()
+            |> article_from_fetch()
+        end
+    end
+  end
+
+  defp article_from_fetch({:ok, relay, events}) do
+    case newest_event(events) do
+      nil ->
+        {:error, "No events found for article"}
+
+      event ->
+        article =
+          event
+          |> Content.parse_article_event()
+          |> Map.put(:relays, [relay])
+          |> maybe_put_raw_event(event)
+
+        {:ok, article}
+    end
+  end
+
+  defp article_from_fetch({:error, reason}), do: {:error, reason}
+
+  defp untried_default_relays(tried) do
+    tried_keys = MapSet.new(List.wrap(tried), &normalize_relay/1)
+
+    NostrClient.default_relay_urls()
+    |> Enum.reject(fn relay -> MapSet.member?(tried_keys, normalize_relay(relay)) end)
+  end
+
+  defp normalize_relay(url) when is_binary(url) do
+    url
+    |> String.trim()
+    |> String.trim_trailing("/")
+    |> String.downcase()
+  end
+
+  defp normalize_relay(_), do: ""
+
+  defp newest_event(events) do
+    events
+    |> List.wrap()
+    |> Enum.reduce(nil, fn event, best ->
+      cond do
+        best == nil -> event
+        event_created_at(event) > event_created_at(best) -> event
+        true -> best
+      end
+    end)
+  end
+
+  defp event_created_at({_, _, event}), do: event_created_at(event)
+  defp event_created_at(%{"created_at" => timestamp}) when is_integer(timestamp), do: timestamp
+  defp event_created_at(_), do: 0
 
   defp build_article_from_event(event) do
     event
@@ -240,11 +261,4 @@ defmodule NostrBackend.ArticleCache do
   defp normalize_event({_, _, %{} = event_map}), do: event_map
   defp normalize_event(%{} = event_map), do: event_map
   defp normalize_event(_), do: nil
-
-  defp extract_first_event(events) do
-    case List.wrap(events) do
-      [%{} = event | _] -> {:ok, event}
-      _ -> :error
-    end
-  end
 end

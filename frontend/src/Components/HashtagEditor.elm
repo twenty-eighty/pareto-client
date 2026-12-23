@@ -122,11 +122,6 @@ splitDraft value =
         |> String.split ","
 
 
-allowedChar : Char -> Bool
-allowedChar c =
-    Char.isAlphaNum c || c == ' ' || c == '_' || c == '-' || c == '.'
-
-
 stripLeadingHashes : String -> String
 stripLeadingHashes value =
     if String.startsWith "#" value then
@@ -170,7 +165,6 @@ normalizeToken raw =
     raw
         |> stripWrappingQuotes
         |> stripLeadingHashes
-        |> String.filter allowedChar
         |> String.trim
         |> stripTrailingPunct
         |> String.trim
