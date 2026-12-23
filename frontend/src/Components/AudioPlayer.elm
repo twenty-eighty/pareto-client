@@ -323,8 +323,8 @@ viewBar props =
                             , Tw.px_3
                             , Tw.gap_1
                             , Tw.bottom_14
-                            , Bp.sm [ Tw.left_20, Tw.bottom_0 ]
                             , Bp.xl [ Tw.left_52 ]
+                            , Bp.sm [ Tw.left_20, Tw.bottom_0 ]
                             , print [ Tw.hidden ]
                             ]
                        , Attr.style "height" barHeight

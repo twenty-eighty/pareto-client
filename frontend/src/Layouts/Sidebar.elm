@@ -684,6 +684,7 @@ viewSidebar props shared model currentPath toContentMsg content =
                             , Bp.sm
                                 [ Tw.flex_col
                                 , Tw.w_20
+                                , Tw.flex_shrink_0
                                 , Tw.relative
                                 , Tw.items_center
                                 , Tw.h_screen
