@@ -860,6 +860,7 @@ viewBannerSmall browserEnv =
     a
         [ css
             [ Tw.flex
+            , Tw.flex_shrink_0
             , Tw.space_x_2
             , Bp.sm
                 [ Tw.mt_3
@@ -973,21 +974,27 @@ viewSidebarItems theme sidebarItemParams =
     in
     div
         [ css
-            [ Tw.grid
-            , Tw.grid_rows_1
-            , Tw.grid_cols_8
+            [ Tw.flex
+            , Tw.flex_row
+            , Tw.flex_1
+            , Tw.min_w_0
             , Tw.h_10
             , Tw.w_full
+            , Tw.items_center
+            , Tw.justify_around
             , Bp.xl
                 [ Tw.w_44
                 ]
             , Bp.sm
-                [ Tw.grid_rows_9
+                [ Tw.grid
+                , Tw.grid_rows_9
                 , Tw.grid_cols_1
+                , Tw.flex_none
 
                 -- compensate calculated margin left 16
                 , Tw.pr_4
                 , Tw.justify_items_center
+                , Tw.justify_start
                 , Css.property "height" "560px"
                 ]
             ]
@@ -1073,14 +1080,22 @@ viewSidebarItem theme currentPath itemData =
     element
         (css
             [ Tw.py_2
-            , Tw.w_10
+            , Tw.flex_1
+            , Tw.min_w_0
+            , Tw.h_10
+            , Tw.flex
+            , Tw.justify_center
+            , Tw.items_center
             , Bp.xl
                 [ Tw.w_40
                 , Tw.flex
                 , Tw.flex_row
+                , Tw.justify_start
                 ]
             , Bp.sm
-                [ Tw.rounded_full
+                [ Tw.flex_none
+                , Tw.w_10
+                , Tw.rounded_full
                 , Tw.h_10
                 ]
             ]
@@ -1091,9 +1106,12 @@ viewSidebarItem theme currentPath itemData =
             [ css
                 [ Tw.flex
                 , Tw.justify_center
+                , Tw.items_center
+                , Tw.w_full
                 , Bp.sm
                     [ Tw.min_w_10
                     , Tw.h_10
+                    , Tw.w_auto
                     ]
                 ]
             ]

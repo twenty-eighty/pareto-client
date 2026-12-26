@@ -83,6 +83,7 @@ export interface SortIndexOptions {
 const DEFAULT_CAPACITY = 32;
 const DEFAULT_PAD_BYTES = 16_384;
 const DEFAULT_RUN_SIZE = 100;
+const LOCK_RETRY_MS = 120_000;
 
 export function contactIndexKeys(contact: {
   firstName?: unknown;
@@ -105,16 +106,17 @@ export function contactIndexKeys(contact: {
 }
 
 export class SortIndex {
+  private readonly store: SortIndexStore;
+  private readonly salt: string;
   private readonly capacity: number;
   private readonly padBytes: number;
   private readonly runSize: number;
   private keyPromise: Promise<CryptoKey> | null = null;
+  private writeChain: Promise<void> = Promise.resolve();
 
-  constructor(
-    private readonly store: SortIndexStore,
-    private readonly salt: string,
-    options: SortIndexOptions = {},
-  ) {
+  constructor(store: SortIndexStore, salt: string, options: SortIndexOptions = {}) {
+    this.store = store;
+    this.salt = salt;
     this.capacity = options.capacity ?? DEFAULT_CAPACITY;
     this.padBytes = options.padBytes ?? DEFAULT_PAD_BYTES;
     this.runSize = options.runSize ?? DEFAULT_RUN_SIZE;
@@ -130,23 +132,22 @@ export class SortIndex {
    * A page is otherwise short by every index slot that does not load.
    */
   async removeIds(ids: string[]): Promise<void> {
-    const drop = new Set(ids);
-    const token = await this.store.acquireLease().then((lease) => lease.token);
-    try {
-      for (const field of SORT_FIELDS) {
-        const existing = await this.readAll(field);
-        const seen = new Set<string>();
-        const kept: IndexEntry[] = [];
-        for (const entry of existing) {
-          if (drop.has(entry.id) || seen.has(entry.id)) continue;
-          seen.add(entry.id);
-          kept.push(entry);
+    await this.enqueueWrite(async () => {
+      const drop = new Set(ids);
+      await this.withLease(async (token) => {
+        for (const field of SORT_FIELDS) {
+          const existing = await this.readAll(field);
+          const seen = new Set<string>();
+          const kept: IndexEntry[] = [];
+          for (const entry of existing) {
+            if (drop.has(entry.id) || seen.has(entry.id)) continue;
+            seen.add(entry.id);
+            kept.push(entry);
+          }
+          if (kept.length !== existing.length) await this.commitSorted(field, kept, token);
         }
-        if (kept.length !== existing.length) await this.commitSorted(field, kept, token);
-      }
-    } finally {
-      await this.store.releaseLease(token);
-    }
+      });
+    });
   }
 
   async page(
@@ -169,37 +170,40 @@ export class SortIndex {
   }
 
   async upsert(id: string, keys: ContactIndexKeys, previous: ContactIndexKeys | null): Promise<void> {
-    for (const field of SORT_FIELDS) {
-      const next = keys[field];
-      const prev = previous ? previous[field] : undefined;
-      if (previous && compareSortKey(prev ?? null, next) === 0) continue;
-      await this.retry(() =>
-        this.replaceOnField(field, previous ? { k: prev ?? null, id } : null, { k: next, id }),
-      );
-    }
+    await this.enqueueWrite(async () => {
+      for (const field of SORT_FIELDS) {
+        const next = keys[field];
+        const prev = previous ? previous[field] : undefined;
+        if (previous && compareSortKey(prev ?? null, next) === 0) continue;
+        await this.retry(() =>
+          this.replaceOnField(field, previous ? { k: prev ?? null, id } : null, { k: next, id }),
+        );
+      }
+    });
   }
 
   async remove(id: string, keys: ContactIndexKeys): Promise<void> {
-    for (const field of SORT_FIELDS) {
-      await this.retry(async () => {
-        await this.removeOnField(field, { k: keys[field], id });
-      });
-    }
+    await this.enqueueWrite(async () => {
+      for (const field of SORT_FIELDS) {
+        await this.retry(async () => {
+          await this.removeOnField(field, { k: keys[field], id });
+        });
+      }
+    });
   }
 
   /** Build trees from contacts already in memory. Replaces any existing index. */
   async buildFresh(entries: { id: string; keys: ContactIndexKeys }[]): Promise<void> {
-    const token = await this.store.acquireLease().then((lease) => lease.token);
-    try {
-      for (const field of SORT_FIELDS) {
-        const sorted = entries
-          .map((entry) => ({ k: entry.keys[field], id: entry.id }))
-          .sort(compareEntries);
-        await this.commitSorted(field, sorted, token);
-      }
-    } finally {
-      await this.store.releaseLease(token);
-    }
+    await this.enqueueWrite(async () => {
+      await this.withLease(async (token) => {
+        for (const field of SORT_FIELDS) {
+          const sorted = entries
+            .map((entry) => ({ k: entry.keys[field], id: entry.id }))
+            .sort(compareEntries);
+          await this.commitSorted(field, sorted, token);
+        }
+      });
+    });
   }
 
   /**
@@ -213,19 +217,18 @@ export class SortIndex {
       return;
     }
 
-    const token = await this.store.acquireLease().then((lease) => lease.token);
-    try {
-      for (const field of SORT_FIELDS) {
-        const existing = await this.readAll(field);
-        const incoming = new Map(entries.map((entry) => [entry.id, entry.keys[field]]));
-        const kept = existing.filter((entry) => !incoming.has(entry.id));
-        const added = entries.map((entry) => ({ k: entry.keys[field], id: entry.id }));
-        const sorted = kept.concat(added).sort(compareEntries);
-        await this.commitSorted(field, sorted, token);
-      }
-    } finally {
-      await this.store.releaseLease(token);
-    }
+    await this.enqueueWrite(async () => {
+      await this.withLease(async (token) => {
+        for (const field of SORT_FIELDS) {
+          const existing = await this.readAll(field);
+          const incoming = new Map(entries.map((entry) => [entry.id, entry.keys[field]]));
+          const kept = existing.filter((entry) => !incoming.has(entry.id));
+          const added = entries.map((entry) => ({ k: entry.keys[field], id: entry.id }));
+          const sorted = kept.concat(added).sort(compareEntries);
+          await this.commitSorted(field, sorted, token);
+        }
+      });
+    });
   }
 
   /**
@@ -235,46 +238,45 @@ export class SortIndex {
   async rebuild(
     loadPage: (page: number) => Promise<{ entries: { id: string; keys: ContactIndexKeys }[]; more: boolean }>,
   ): Promise<void> {
-    const token = await this.store.acquireLease().then((lease) => lease.token);
-    try {
-      for (const field of SORT_FIELDS) await this.store.writeRuns(field, [], token, false);
-      const buffers = emptyBuffers();
+    await this.enqueueWrite(async () => {
+      await this.withLease(async (token) => {
+        for (const field of SORT_FIELDS) await this.store.writeRuns(field, [], token, false);
+        const buffers = emptyBuffers();
 
-      for (let page = 1; ; page += 1) {
-        const batch = await loadPage(page);
+        for (let page = 1; ; page += 1) {
+          const batch = await loadPage(page);
 
-        for (const contact of batch.entries) {
-          for (const field of SORT_FIELDS) {
-            const buffer = buffers.get(field)!;
-            buffer.push({ k: contact.keys[field], id: contact.id });
-            if (buffer.length >= this.runSize) {
-              buffer.sort(compareEntries);
-              await this.flushRun(field, buffer, token);
+          for (const contact of batch.entries) {
+            for (const field of SORT_FIELDS) {
+              const buffer = buffers.get(field)!;
+              buffer.push({ k: contact.keys[field], id: contact.id });
+              if (buffer.length >= this.runSize) {
+                buffer.sort(compareEntries);
+                await this.flushRun(field, buffer, token);
+              }
             }
           }
+
+          if (!batch.more) break;
         }
 
-        if (!batch.more) break;
-      }
-
-      for (const field of SORT_FIELDS) {
-        const buffer = buffers.get(field)!;
-        if (buffer.length > 0) {
-          buffer.sort(compareEntries);
-          await this.flushRun(field, buffer, token);
+        for (const field of SORT_FIELDS) {
+          const buffer = buffers.get(field)!;
+          if (buffer.length > 0) {
+            buffer.sort(compareEntries);
+            await this.flushRun(field, buffer, token);
+          }
+          const runs = await this.store.listRuns(field);
+          const key = await this.encryptionKey();
+          const merged: IndexEntry[] = [];
+          for (const run of runs.sort((a, b) => a.seq - b.seq)) {
+            merged.push(...(await openJson<IndexEntry[]>(key, run.ciphertext)));
+          }
+          merged.sort(compareEntries);
+          await this.commitSorted(field, merged, token);
         }
-        const runs = await this.store.listRuns(field);
-        const key = await this.encryptionKey();
-        const merged: IndexEntry[] = [];
-        for (const run of runs.sort((a, b) => a.seq - b.seq)) {
-          merged.push(...(await openJson<IndexEntry[]>(key, run.ciphertext)));
-        }
-        merged.sort(compareEntries);
-        await this.commitSorted(field, merged, token);
-      }
-    } finally {
-      await this.store.releaseLease(token);
-    }
+      });
+    });
   }
 
   private async flushRun(field: SortField, buffer: IndexEntry[], token: string): Promise<void> {
@@ -414,20 +416,42 @@ export class SortIndex {
     }
   }
 
-  private async retry(operation: () => Promise<void>): Promise<void> {
+  private enqueueWrite<T>(operation: () => Promise<T>): Promise<T> {
+    const run = this.writeChain.then(operation, operation);
+    this.writeChain = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  private async withLease<T>(operation: (token: string) => Promise<T>): Promise<T> {
+    const token = await this.retry(() => this.store.acquireLease().then((lease) => lease.token));
+    try {
+      return await operation(token);
+    } finally {
+      await this.store.releaseLease(token);
+    }
+  }
+
+  private async retry<T>(operation: () => Promise<T>): Promise<T> {
     let last: unknown;
-    for (let attempt = 0; attempt < 8; attempt += 1) {
+    const started = Date.now();
+    for (let attempt = 0; ; attempt += 1) {
       try {
-        await operation();
-        return;
+        return await operation();
       } catch (error) {
         last = error;
         const kind = indexErrorKind(error);
         if (kind === "locked") {
-          await delay(40 * (attempt + 1));
+          if (Date.now() - started >= LOCK_RETRY_MS || attempt >= 60) break;
+          await delay(Math.min(2_000, 80 * (attempt + 1)));
           continue;
         }
-        if (kind === "conflict") continue;
+        if (kind === "conflict") {
+          if (attempt >= 8) break;
+          continue;
+        }
         throw error;
       }
     }
@@ -468,13 +492,14 @@ class TrackedStore implements SyncStore {
   root: string | null;
   generation: number;
   private initialRoot: string | null;
+  private readonly field: SortField;
+  private readonly store: SortIndexStore;
+  private readonly key: CryptoKey;
 
-  constructor(
-    private readonly field: SortField,
-    private readonly store: SortIndexStore,
-    private readonly key: CryptoKey,
-    root: SortRoot | null,
-  ) {
+  constructor(field: SortField, store: SortIndexStore, key: CryptoKey, root: SortRoot | null) {
+    this.field = field;
+    this.store = store;
+    this.key = key;
     this.root = root?.node_id ?? null;
     this.initialRoot = this.root;
     this.generation = root?.generation ?? 0;
@@ -644,7 +669,7 @@ function base64ToBytes(value: string): Uint8Array {
 function indexErrorKind(error: unknown): "conflict" | "locked" | null {
   const message = error instanceof Error ? error.message : String(error);
   if (message.includes("sort index is locked")) return "locked";
-  if (message.includes("conflict")) return "conflict";
+  if (message.includes("conflict") || message.includes("HTTP 409")) return "conflict";
   return null;
 }
 

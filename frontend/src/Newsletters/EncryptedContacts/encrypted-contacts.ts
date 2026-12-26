@@ -164,7 +164,15 @@ export class EncryptedContacts {
     const previous = previousContact ? contactIndexKeys(previousContact) : null;
     const updated = await this.api.update(id, await this.prepareContact(input));
     if (previous) {
-      await this.touchIndex(updated.contact.id, contactIndexKeys(input), previous);
+      try {
+        await this.touchIndex(updated.contact.id, contactIndexKeys(input), previous);
+      } catch (error) {
+        try {
+          await this.rebuildSortIndex();
+        } catch (rebuildError) {
+          throw indexWriteError("saved", rebuildError instanceof Error ? rebuildError : error);
+        }
+      }
     }
     return {
       contact: {

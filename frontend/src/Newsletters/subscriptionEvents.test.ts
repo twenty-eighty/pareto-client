@@ -98,3 +98,29 @@ test("applying a reversed event list leaves the newer unsubscribe in place", asy
   assert.equal(isActiveContact(activityOf(stored.get("ada@example.com"))), false);
   assert.equal(stored.get("ada@example.com")?.dateunsub, 200);
 });
+
+test("retrying Process rebuilds the sort index when the contact was already saved", async () => {
+  const stored = new Map<string, SubscriptionContact>([
+    ["ada@example.com", { id: "1", email: "ada@example.com", datesub: 100, dateunsub: 200, dnd: true }],
+  ]);
+  let rebuilt = 0;
+  const api: SubscriptionContactsApi = {
+    async searchContacts(term) {
+      const contact = stored.get(term.trim().toLowerCase());
+      return { contacts: contact ? [contact] : [] };
+    },
+    async updateContact() {
+      throw new Error("already-applied contacts should not be rewritten");
+    },
+    async storeContactsBulk() {
+      throw new Error("already-applied contacts should not be inserted");
+    },
+    async rebuildSortIndex() {
+      rebuilt += 1;
+    },
+  };
+
+  const result = await syncSubscriptionEvents(api, [change("unsubscribe", "ada@example.com", 200)], true);
+  assert.equal(result.applied, 0);
+  assert.equal(rebuilt, 1);
+});

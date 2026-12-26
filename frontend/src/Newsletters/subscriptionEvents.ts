@@ -20,6 +20,7 @@ export interface SubscriptionContactsApi {
   ): Promise<{ contacts: SubscriptionContact[] }>;
   updateContact(id: string, contact: ContactInput): Promise<unknown>;
   storeContactsBulk(contacts: ContactInput[], overwrite?: boolean): Promise<unknown>;
+  rebuildSortIndex?(): Promise<void>;
 }
 
 export function parseSubscriptionChanges(value: unknown): SubscriptionChange[] {
@@ -83,11 +84,15 @@ export async function syncSubscriptionEvents(
 ): Promise<{ pending: string[]; applied: number | null }> {
   const pending: string[] = [];
   let applied = 0;
+  let repairIndex = false;
 
   for (const change of latestChanges(changes)) {
     const email = String(change.subscriber.email || "").trim();
     const existing = await findContactByEmail(api, email);
-    if (!shouldApply(change, existing)) continue;
+    if (!shouldApply(change, existing)) {
+      if (apply && existing?.id && alreadyApplied(change, existing)) repairIndex = true;
+      continue;
+    }
 
     pending.push(email);
     if (!apply) continue;
@@ -100,6 +105,8 @@ export async function syncSubscriptionEvents(
     }
     applied += 1;
   }
+
+  if (repairIndex && api.rebuildSortIndex) await api.rebuildSortIndex();
 
   return { pending: apply ? [] : pending, applied: apply ? applied : null };
 }
@@ -165,6 +172,17 @@ function textOrExisting(current: unknown, incoming: unknown): string | undefined
   if (typeof current === "string" && current.trim()) return current;
   if (typeof incoming === "string" && incoming.trim()) return incoming;
   return undefined;
+}
+
+function alreadyApplied(change: SubscriptionChange, contact: SubscriptionContact): boolean {
+  const subscribedAt = contactTime(contact.datesub ?? contact.dateSubscription) ?? 0;
+  const unsubscribedAt = contactTime(contact.dateunsub ?? contact.dateUnsubscription);
+
+  if (change.kind === "unsubscribe") {
+    return unsubscribedAt !== null && unsubscribedAt >= change.at;
+  }
+
+  return unsubscribedAt === null && subscribedAt >= change.at;
 }
 
 function changeEmail(change: SubscriptionChange): string {
