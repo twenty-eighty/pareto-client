@@ -989,6 +989,7 @@ viewSidebarItems theme sidebarItemParams =
                 [ Tw.grid
                 , Tw.grid_rows_9
                 , Tw.grid_cols_1
+                , Tw.flex_none
 
                 -- compensate calculated margin left 16
                 , Tw.pr_4
@@ -1110,6 +1111,7 @@ viewSidebarItem theme currentPath itemData =
                 , Bp.sm
                     [ Tw.min_w_10
                     , Tw.h_10
+                    , Tw.w_auto
                     ]
                 ]
             ]
